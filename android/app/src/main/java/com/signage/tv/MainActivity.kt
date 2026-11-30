@@ -82,6 +82,11 @@ class MainActivity : Activity() {
         @JavascriptInterface fun canReopen(): Boolean = canStartFromBackground()
         @JavascriptInterface fun openOverlayPermission() = runOnUiThread { openOverlaySetting() }
         @JavascriptInterface fun appVersion(): String = BuildConfig.VERSION_NAME
+        // Backup of the player's login, outside the web view's storage. Some boxes wipe the web
+        // view's data (cleaner apps, power cuts); the player restores its login from here instead
+        // of signing in as a new TV. commit() writes it to disk straight away.
+        @JavascriptInterface fun saveSession(json: String) { prefs.edit().putString("auth_backup", json).commit() }
+        @JavascriptInterface fun loadSession(): String = prefs.getString("auth_backup", "") ?: ""
         @JavascriptInterface fun openWifi(minutes: Int) = runOnUiThread { openWifiSettings(minutes) }
         @JavascriptInterface fun networkType(): String = currentNetworkType()
         @JavascriptInterface fun captureScreen() { runOnUiThread { this@MainActivity.captureScreenNow() } }

@@ -419,9 +419,31 @@ function deviceInfo() {
   };
 }
 
+// Login backup kept by the TV app (app 3.2+), outside the web view's storage. Some boxes (cleaner
+// apps, power cuts) wipe the web storage: without this the TV signs in as a new device and shows a
+// pairing code, although it is still linked and licensed.
+function backupSession(s) {
+  try {
+    if (s?.refresh_token && window.SignageNative?.saveSession) {
+      window.SignageNative.saveSession(JSON.stringify({ refresh_token: s.refresh_token, user: s.user?.id || null, at: Date.now() }));
+    }
+  } catch {}
+}
+function savedSession() {
+  try { const j = window.SignageNative?.loadSession?.(); return j ? JSON.parse(j) : null; } catch { return null; }
+}
+
 async function ensureSession() {
   const { data } = await sb.auth.getSession();
-  if (data.session) return data.session;
+  if (data.session) { backupSession(data.session); return data.session; }
+  const saved = savedSession();
+  if (saved?.refresh_token) {
+    const { data: r, error: rErr } = await sb.auth.refreshSession({ refresh_token: saved.refresh_token });
+    if (!rErr && r?.session) { console.info('[signage] login restored from the app backup'); return r.session; }
+    // A network failure must not turn this TV into a new device: try again later.
+    if (rErr && (rErr.status === 0 || /fetch|network|timeout/i.test(rErr.message || ''))) throw rErr;
+    console.warn('[signage] app login backup no longer valid', rErr?.message);
+  }
   const { data: d, error } = await sb.auth.signInAnonymously();
   if (error) {
     if (/anonymous/i.test(error.message)) throw new Error('Anonymous sign-ins are disabled. In Supabase go to Authentication → Sign In / Providers and turn on “Allow anonymous sign-ins”.');
@@ -747,7 +769,10 @@ if (!configured) {
   setInterval(() => { if (validWall(screen?.wall)) syncClock(); }, 10 * 60000);   // keep wall clocks agreed
   setTimeout(heartbeat, 5000);
   window.addEventListener('online', () => { poll(); });
-  sb.auth.onAuthStateChange((ev) => { if (ev === 'SIGNED_OUT') { localStorage.removeItem(LS.screen); location.reload(); } });
+  sb.auth.onAuthStateChange((ev, session) => {
+    if (session && (ev === 'SIGNED_IN' || ev === 'TOKEN_REFRESHED' || ev === 'INITIAL_SESSION')) backupSession(session);
+    if (ev === 'SIGNED_OUT') { localStorage.removeItem(LS.screen); location.reload(); }
+  });
 }
 
 // Remote control: → next, OK toggles info
