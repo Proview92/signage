@@ -3,6 +3,7 @@ import { configured } from './sb.js';
 import { startHub, statusDot } from './hub-app.js';
 import { sb, state, h, icon, brandMark, wordmark, clientTitle, toast, errMsg, field, refreshMe, setClient, clearBusinessCache, rpc, role, promptBox, passwordToggle, canView, roleLabel, setMasterOpen } from './core.js';
 import { screensPage } from './pages/screens.js';
+import { tvHealthCard } from './pages/tv-health.js';
 import { screenPage } from './pages/screen.js';
 import { playlistsPage } from './pages/playlists.js';
 import { editorPage } from './pages/editor.js';
@@ -290,6 +291,7 @@ function platformNav(section) {
 async function platformPage({ main, rerender }) {
   const body = h('div', { class: 'stack' },
     h('p', { class: 'muted', style: { margin: 0 } }, 'Settings for the whole Proview Signage platform, not one business.'),
+    await tvHealthCard(rerender).catch(() => h('div', { class: 'notice' }, 'Could not load TV health.')),
     await integrationsCards(rerender).catch(() => h('div', { class: 'notice' }, 'Could not load alerts & email settings.')));
   main.replaceChildren(body);
   return body;
