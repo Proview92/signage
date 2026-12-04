@@ -227,7 +227,8 @@ export function fmtBytes(n) {
 }
 export function fmtDuration(sec) {
   sec = Math.round(sec);
-  const m = Math.floor(sec / 60), s = sec % 60;
+  const hr = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60;
+  if (hr) return `${hr}h ${String(m).padStart(2, '0')}m` + (s ? ` ${String(s).padStart(2, '0')}s` : '');
   return m ? `${m}m ${String(s).padStart(2, '0')}s` : `${s}s`;
 }
 export const PALETTE = ['#4a8fe0', '#3157ff', '#12a150', '#a23cf0', '#e0a100', '#0aa5b8', '#e3326b', '#5a6270'];

@@ -287,7 +287,7 @@ export async function editorPage({ main, params: [id], go }) {
       h('div', { class: 'num', title: 'Drag to reorder' }, n),
       mini,
       h('div', { style: { minWidth: 0 } }, h('div', { class: 't' }, slideTitle(s)),
-        h('div', { class: 's' }, `${s.type === 'video' && !(s.duration > 0) ? 'Full video' : (s.duration || 8) + 's'} · ${TRANSITIONS[s.transition] || 'Fade'}${s.effect && s.effect !== 'none' ? ' · ' + (EFFECTS[s.effect] || '') : ''}${s.schedule ? ' · ⏱' : ''}`)),
+        h('div', { class: 's' }, slideSub(s))),
       h('div', { class: 'acts' },
         h('button', { type: 'button', title: 'Move earlier', 'aria-label': 'Move earlier', disabled: nextIn(i, -1) === undefined, onclick: (e) => { e.stopPropagation(); move(i, nextIn(i, -1)); } }, icon('up')),
         h('button', { type: 'button', title: 'Move later', 'aria-label': 'Move later', disabled: nextIn(i, 1) === undefined, onclick: (e) => { e.stopPropagation(); move(i, nextIn(i, 1)); } }, icon('down')),
@@ -364,12 +364,20 @@ export async function editorPage({ main, params: [id], go }) {
 
   // ------------------------------------------------ inspector
   const inspEl = h('div', { class: 'card-body' });
+  function slideSub(s) {
+    return `${s.type === 'video' && !(s.duration > 0) ? 'Full video' : fmtDuration(s.duration || 8)} · ${TRANSITIONS[s.transition] || 'Fade'}${s.effect && s.effect !== 'none' ? ' · ' + (EFFECTS[s.effect] || '') : ''}${s.schedule ? ' · ⏱' : ''}`;
+  }
   function change(mut, { list = true, transition = false } = {}) {
     mut(pl.slides[sel]);
     schedule();
     if (list) {
       const row = listEl.children[sel];
-      if (row) { row.querySelector('.t').textContent = slideTitle(pl.slides[sel]); }
+      if (row) {
+        row.querySelector('.t').textContent = slideTitle(pl.slides[sel]);
+        const sub = row.querySelector('.s'); if (sub) sub.textContent = slideSub(pl.slides[sel]);
+      }
+      // keep the loop length in the header up to date while typing
+      try { totalEl.textContent = `${pl.slides.length} slides · ${fmtDuration(playlistLength(pl))} loop`; } catch {}
       paintThumb(sel);
     }
     refreshPreview(transition);
@@ -461,7 +469,17 @@ export async function editorPage({ main, params: [id], go }) {
 
     // duration
     const fullVideo = h('input', { type: 'checkbox', checked: isVideo && !(s.duration > 0), onchange: (e) => { change((x) => (x.duration = e.target.checked ? 0 : 15)); paintInspector(); } });
-    const dur = h('input', { type: 'number', min: 1, max: 3600, step: 1, value: s.duration > 0 ? s.duration : 8, disabled: isVideo && !(s.duration > 0), oninput: (e) => change((x) => (x.duration = Math.max(1, Number(e.target.value) || 8)), { list: true }) });
+    // "Show for": a number plus seconds / minutes / hours (stored in seconds, up to 24 hours)
+    const secs = s.duration > 0 ? s.duration : 8;
+    let unit = secs >= 3600 && secs % 3600 === 0 ? 3600 : secs >= 60 && secs % 60 === 0 ? 60 : 1;
+    const durOff = isVideo && !(s.duration > 0);
+    const durNum = h('input', { type: 'number', min: 1, step: 1, value: secs / unit, disabled: durOff, style: { flex: '1 1 70px', minWidth: 0 },
+      oninput: () => setDur() });
+    const setDur = () => change((x) => (x.duration = Math.min(86400, Math.max(1, Math.round((Number(durNum.value) || 1) * unit)))), { list: true });
+    const durUnit = select([['1', 'seconds'], ['60', 'minutes'], ['3600', 'hours']], String(unit), (v) => { unit = Number(v); setDur(); });
+    durUnit.disabled = durOff;
+    durUnit.style.flex = '1 1 110px';
+    const dur = h('div', { class: 'row', style: { gap: '8px', flexWrap: 'nowrap' } }, durNum, durUnit);
 
     // background swatches
     const sw = h('div', { class: 'swatches' }, Object.entries(BACKGROUNDS).map(([v, l]) =>
@@ -531,7 +549,7 @@ export async function editorPage({ main, params: [id], go }) {
       itemsSection(s),
       h('div', { class: 'full' }, field('Background', sw)),
       h('div', { class: 'section-title' }, 'Timing'),
-      field('Show for (seconds)', dur),
+      field('Show for', dur),
       isVideo ? h('label', { class: 'row small', style: { alignSelf: 'end', fontWeight: 600, paddingBottom: '10px' } }, fullVideo, 'Play the whole video') : h('div'),
 
       h('div', { class: 'section-title' }, 'Transition & effect'),

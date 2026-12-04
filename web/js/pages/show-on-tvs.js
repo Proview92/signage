@@ -96,7 +96,7 @@ export async function showOnTvsDialog(playlist, { onDone } = {}) {
           h('button', { class: 'btn sm ghost', type: 'button', onclick: () => { chosen.clear(); paint(); } }, 'Clear'))),
       list,
       had.size ? h('div', { class: 'notice info small' }, `Already on ${had.size} TV${had.size === 1 ? '' : 's'} (ticked). Publishing updates them to this version — nothing is added twice. Untick a TV to take it off; tick another TV to add it.`) : null,
-      field(had.size ? 'For newly ticked TVs: when should it play?' : 'When should it play?', select([['always', 'All the time (replaces what these TVs play now)'], ['times', 'Only at certain times (e.g. breakfast, weekends)']], mode, (v) => { mode = v; ruleWrap.classList.toggle('hidden', v !== 'times'); })),
+      field(had.size ? 'For newly ticked TVs: when should it play?' : 'When should it play?', select([['always', 'All the time (you can replace or add on to what these TVs play now)'], ['times', 'Only at certain times (e.g. breakfast, weekends)']], mode, (v) => { mode = v; ruleWrap.classList.toggle('hidden', v !== 'times'); })),
       ruleWrap,
     ],
     actions: [{ label: 'Cancel' }, { label: 'Publish', class: 'primary', onClick: async () => {
