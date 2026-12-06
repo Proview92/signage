@@ -17,6 +17,18 @@ export async function isHevc(blob) {
   } catch { return false; }
 }
 
+// 'hevc' | 'h264' | 'vp9' | 'av1' | null, from the codec tag in the file's index.
+export async function videoCodec(blob) {
+  const n = blob.size, W = 4 * 1024 * 1024;
+  const tags = [['hevc', HEVC_TAGS], ['h264', ['avc1', 'avc3']], ['av1', ['av01']], ['vp9', ['vp09']]];
+  const find = (str) => (tags.find(([, t]) => t.some((x) => str.includes(x))) || [null])[0];
+  try {
+    const head = new TextDecoder('latin1').decode(await blob.slice(0, Math.min(n, W)).arrayBuffer());
+    return find(head) || (n > W ? find(new TextDecoder('latin1').decode(await blob.slice(Math.max(0, n - W), n).arrayBuffer())) : null)
+      || (/webm|matroska/.test(blob.type || '') ? 'vp9' : null);
+  } catch { return null; }
+}
+
 let ff = null;
 async function loadFfmpeg() {
   if (ff) return ff;
@@ -40,7 +52,8 @@ export async function toH264(blob, { maxEdge = 1920, name = 'video' } = {}, onPr
     await f.writeFile('in', new Uint8Array(await blob.arrayBuffer()));
     const scale = `scale='if(gt(iw,ih),min(iw,${maxEdge}),-2)':'if(gt(iw,ih),-2,min(ih,${maxEdge}))'`;
     const code = await f.exec(['-i', 'in', '-map', '0:v:0', '-map', '0:a:0?', '-vf', scale + ',format=yuv420p',
-      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-profile:v', 'high', '-level:v', '4.2',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '20', '-maxrate', maxEdge > 1920 ? '20M' : '8M', '-bufsize', maxEdge > 1920 ? '40M' : '16M',
+      '-fpsmax', '30', '-profile:v', 'high', '-level:v', maxEdge > 1920 ? '5.1' : '4.2',
       '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', 'out.mp4']);
     if (code !== 0) throw new Error('The video could not be converted');
     const out = await f.readFile('out.mp4');

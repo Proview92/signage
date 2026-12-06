@@ -487,8 +487,19 @@ async function poll() {
   } catch { $('net').classList.add('bad'); }
 }
 
+// Pictures / videos this TV couldn't play (reported by the renderer). Sent with the heartbeat for
+// 15 minutes, so the dashboard's TV health check can alert; cleared when that file plays fine.
+let playProblem = null, problemSentAt = 0;
+globalThis.__sgProblem = (p) => {
+  playProblem = { ...p, at: new Date().toISOString() };
+  if (Date.now() - problemSentAt > 60000) { problemSentAt = Date.now(); heartbeat(); }
+};
+globalThis.__sgPlayed = (path) => { if (playProblem && path && playProblem.path === path) { playProblem = null; heartbeat(); } };
+const currentProblem = () => (playProblem && Date.now() - Date.parse(playProblem.at) < 15 * 60000 ? playProblem : null);
+
 async function heartbeat() {
-  try { await sb.rpc('screen_heartbeat', { p_info: { ...deviceInfo(), playing: nowPlaying } }); } catch {}
+  // play_problem always sent (null too): heartbeats merge into device_info
+  try { await sb.rpc('screen_heartbeat', { p_info: { ...deviceInfo(), playing: nowPlaying, play_problem: currentProblem() } }); } catch {}
 }
 
 // ------------------------------------------------------------ screenshots

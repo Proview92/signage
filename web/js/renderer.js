@@ -401,6 +401,22 @@ export function buildSlide(slide, url, { forPreview = false, mutedOverride } = {
   return el;
 }
 
+// Tell the TV player (player.js sets these) when a picture or video won't play, or when it does.
+// The player reports it in its heartbeat, so the dashboard can alert. Previews don't set them.
+function reportProblem(slide, why) {
+  try { globalThis.__sgProblem?.({ name: slide.name || '', path: slide.path || '', media_id: slide.media_id || null, type: slide.type, why }); } catch {}
+}
+function reportPlayed(slide) { try { globalThis.__sgPlayed?.(slide.path || ''); } catch {} }
+// A video that never moves past its first frames (decoder can't cope) is reported as frozen.
+function watchVideo(video, slide, alive) {
+  let moved = false;
+  const onTime = () => { if (video.currentTime > 0.3) { moved = true; video.removeEventListener('timeupdate', onTime); reportPlayed(slide); } };
+  video.addEventListener('timeupdate', onTime);
+  video.addEventListener('ended', () => { moved = true; }, { once: true });
+  video.addEventListener('error', () => reportProblem(slide, 'error ' + (video.error?.code || '')), { once: true });
+  setTimeout(() => { if (!moved && alive() && video.isConnected && !video.paused) reportProblem(slide, 'frozen'); }, 10000);
+}
+
 function waitReady(el, timeout = 10000) {
   const m = el.querySelector('.sg-media');
   if (!m) return Promise.resolve(true);
@@ -632,6 +648,8 @@ export class SlidePlayer {
     this.host.stage.appendChild(el);
     const ok = isMedia && !url ? false : await waitReady(el);   // missing file → skip the slide
     if (my !== this.token) { el.remove(); return; }
+    if (!ok && url && isMedia) reportProblem(slide, slide.type === 'video' ? 'would not load' : 'picture would not load');
+    else if (ok && slide.type === 'image') reportPlayed(slide);
     if (!ok && (slide.type === 'image' || slide.type === 'video') && this.slides.length > 1) {
       el.remove();
       this.index = idx;
@@ -640,7 +658,7 @@ export class SlidePlayer {
     }
     this.index = idx;
     const video = el.querySelector('video');
-    if (video) { await startVideo(video); if (my !== this.token) { el.remove(); return; } }
+    if (video) { await startVideo(video); if (my !== this.token) { el.remove(); return; } watchVideo(video, slide, () => my === this.token); }
     el.style.opacity = '';
     // Same single slide re-shown: no transition needed.
     const skipTransition = activeCount === 1 && this.current && this.current.dataset.id === slide.id;
@@ -1034,7 +1052,7 @@ export class WallPlayer {
     if (v) { v.autoplay = false; v.loop = true; v.pause?.(); }
     this.host.stage.appendChild(el);
     const ok = await waitReady(el, 15000);
-    if (!ok) { el.remove(); return null; }
+    if (!ok) { reportProblem(slide, slide.type === 'video' ? 'would not load' : 'picture would not load'); el.remove(); return null; }
     return el;
   }
 

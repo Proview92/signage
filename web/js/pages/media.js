@@ -2,8 +2,8 @@ import { sb, state, h, icon, q, fetchAll, toast, modal, field, confirmBox, promp
 import { loadSites, contentSitesPicker, contentSitesLabel } from './sites-ui.js';
 
 import { shrinkImage } from '../imgfit.js';
-import { isHevc, toH264 } from '../transcode.js';
-import { publishOrRequest } from '../core.js';
+import { videoCodec, toH264 } from '../transcode.js';
+import { makeTvFriendly, heavyReasons } from '../tvfriendly.js';
 
 const cfg = window.SIGNAGE_CONFIG || {};
 
@@ -32,7 +32,7 @@ function readMeta(file) {
 }
 
 // Upload with real progress (XHR to the Storage REST API).
-async function uploadFile(file, path, onProgress) {
+export async function uploadFile(file, path, onProgress) {
   const { data: { session } } = await sb.auth.getSession();
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -152,13 +152,15 @@ export async function uploadFiles(files, progressEl, folder = null) {
         }
       }
       // H.265 / HEVC videos (iPhone "High Efficiency") don't play on many TV boxes: convert to H.264.
-      if (kind === 'video' && file.size < 400 * 1024 ** 2 && await isHevc(file)) {
+      let codec = kind === 'video' ? await videoCodec(file) : null;
+      if (kind === 'video' && file.size < 400 * 1024 ** 2 && codec === 'hevc') {
         const status = row.lastChild;
         try {
           file = await toH264(file, { maxEdge: k4 ? 3840 : 1920, name: file.name }, (x, step) => {
             status.textContent = step === 'Converting' ? `Converting for TVs ${Math.round(x * 100)}%` : 'Preparing converter…';
             bar.style.width = Math.round(x * 100) + '%';
           });
+          codec = 'h264';
           toast(`${file.name}: converted from H.265 to H.264 so it plays on every TV`);
         } catch (e) {
           toast(`${file.name} is H.265 (HEVC) and could not be converted: it may not play on some TVs. Export it as H.264 (“Most Compatible” on iPhone) and upload again.`, true);
@@ -174,7 +176,7 @@ export async function uploadFiles(files, progressEl, folder = null) {
       const ext = (file.name.split('.').pop() || (kind === 'image' ? 'jpg' : 'mp4')).toLowerCase().replace(/[^a-z0-9]/g, '');
       const path = `${state.clientId}/${crypto.randomUUID()}${k4 ? '.4k' : ''}.${ext}`;   // .4k = TV keeps full 4K
       await uploadFile(file, path, (p) => (bar.style.width = Math.round(p * 100) + '%'));
-      const m = await q(sb.from('media').insert({ client_id: state.clientId, folder: folder || null, name: file.name.replace(/\.[^.]+$/, ''), path, kind, mime: file.type, size_bytes: file.size, ...meta }).select().single());
+      const m = await q(sb.from('media').insert({ client_id: state.clientId, folder: folder || null, name: file.name.replace(/\.[^.]+$/, ''), path, kind, mime: file.type, size_bytes: file.size, ...meta, ...(codec ? { codec } : {}) }).select().single());
       out.push(m);
       bar.style.width = '100%';
       row.lastChild.textContent = 'Done';
@@ -256,37 +258,9 @@ export async function mediaPage({ main }) {
     const urls = await mediaUrls(shown.map((m) => m.path));
     grid.replaceChildren(...shown.map((m) => h('div', { class: 'card media-item', onclick: () => details(m, urls[m.path]) },
       mediaThumb(m, urls[m.path]),
-      h('div', { class: 'info' }, h('div', {}, m.name), h('div', { class: 'tiny' }, [m.folder && !folder ? `📁 ${m.folder}` : null, m.site_ids != null && sites.length ? `📍 ${contentSitesLabel(m.site_ids, sites)}` : null, m.width && `${m.width}×${m.height}`, fmtBytes(m.size_bytes)].filter(Boolean).join(' · '))))));
+      h('div', { class: 'info' }, h('div', {}, m.name), h('div', { class: 'tiny' }, [m.folder && !folder ? `📁 ${m.folder}` : null, m.site_ids != null && sites.length ? `📍 ${contentSitesLabel(m.site_ids, sites)}` : null, m.width && `${m.width}×${m.height}`, fmtBytes(m.size_bytes), heavyReasons(m).length ? '⚠ heavy for some TVs' : null].filter(Boolean).join(' · '))))));
   }
   const paintAll = () => { paintFolders(); paintUsage(); paintGrid(); headCount.textContent = `${items.length} file${items.length === 1 ? '' : 's'}`; };
-
-  // Convert an uploaded H.265 video to H.264, swap it into every playlist that uses it and publish those.
-  async function makeTvFriendly(m, url, used) {
-    const blob = await (await fetch(url)).blob();
-    if (!(await isHevc(blob))) { toast('This video is already H.264: it plays on every TV.'); return; }
-    if (!(await confirmBox('Convert this video for TVs?', `It’s H.265 (HEVC), which many TV boxes can’t play. It will be converted to H.264 here in your browser (about a minute for a short video: keep this page open)${used.length ? `, then updated in ${used.length} playlist(s) and sent to their TVs` : ''}.`, 'Convert', false))) return;
-    let shown = -1;
-    const file = await toH264(blob, { maxEdge: /\.4k\./.test(m.path) ? 3840 : 1920, name: m.name }, (x, step) => {
-      const pct = Math.floor(x * 10) * 10;
-      if (step === 'Converting' && pct !== shown) { shown = pct; toast(`Converting ${m.name}: ${pct}%`); }
-      if (step !== 'Converting' && shown === -1) { shown = -2; toast('Preparing the converter (first time only)…'); }
-    });
-    const path = `${state.clientId}/${crypto.randomUUID()}${/\.4k\./.test(m.path) ? '.4k' : ''}.mp4`;
-    await uploadFile(file, path, () => {});
-    const old = m.path;
-    await q(sb.from('media').update({ path, mime: 'video/mp4', size_bytes: file.size }).eq('id', m.id));
-    Object.assign(m, { path, mime: 'video/mp4', size_bytes: file.size });
-    let sent = 0, pending = 0;
-    for (const pl of used) {
-      const slides = (pl.slides || []).map((x) => (x.media_id === m.id || x.path === old ? { ...x, path } : x));
-      await q(sb.from('playlists').update({ slides }).eq('id', pl.id));
-      pl.slides = slides;
-      try { const r = await publishOrRequest('playlist', pl.id, pl.name); if (r.pending) pending++; else sent++; } catch {}
-    }
-    await sb.storage.from(BUCKET).remove([old]).catch(() => {});
-    paintAll();
-    toast(`${m.name} converted to H.264` + (sent ? ` and sent to the TVs of ${sent} playlist(s)` : '') + (pending ? ` · ${pending} waiting for approval` : ''));
-  }
 
   function details(m, url) {
     const used = usage(m, playlists);
@@ -301,9 +275,14 @@ export async function mediaPage({ main }) {
       h('div', { class: 'small muted' }, [m.kind === 'video' ? 'Video' : 'Image', m.width && `${m.width}×${m.height}`, m.duration_s && fmtDuration(m.duration_s), fmtBytes(m.size_bytes), 'Uploaded ' + timeAgo(m.created_at)].filter(Boolean).join(' · ')),
       sitesPick?.el,
       used.length ? h('div', { class: 'notice info' }, `Used in: ${used.map((p) => p.name).join(', ')}`) : null,
+      heavyReasons(m).length ? h('div', { class: 'notice warn' }, `This video is ${heavyReasons(m).join(', ')}, so older or cheaper TV boxes may stutter or show nothing. Press “Make TV-friendly” to convert it to 1080p H.264.`) : null,
       editable ? null : h('div', { class: 'notice warn' }, 'This file is shared with other locations, so you can use it in your playlists but not change or delete it.')],
     actions: !editable ? [{ label: 'Close', class: 'primary' }] : [
-      ...(m.kind === 'video' ? [{ label: 'Make TV-friendly', onClick: async () => { await makeTvFriendly(m, url, used); return false; } }] : []),
+      ...(m.kind === 'video' ? [{ label: 'Make TV-friendly', onClick: async () => {
+        const done = await makeTvFriendly(m);
+        if (done) { for (const pl of playlists) pl.slides = (pl.slides || []).map((x) => (x.media_id === m.id ? { ...x, path: m.path } : x)); paintAll(); }
+        return !done ? false : undefined;
+      } }] : []),
       { label: 'Delete', class: 'danger', onClick: async () => {
         if (!(await confirmBox('Delete this file?', used.length ? `It's used in ${used.length} playlist(s). Those slides will be skipped on TVs.` : 'This can’t be undone.'))) return false;
         await sb.storage.from(BUCKET).remove([m.path]);

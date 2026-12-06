@@ -5,6 +5,7 @@ import { h, rpc, toast, timeAgo } from '../core.js';
 
 const KIND = {
   lost_login: { label: 'Showing a pairing code', cls: 'bad', help: 'The box lost its saved login and came back as a new TV. Its licence and playlists are safe.' },
+  cant_play: { label: 'Can’t play a file', cls: 'bad', help: 'The TV couldn’t play this picture or video. Open it in the business’s Media and press Make TV-friendly.' },
   blank: { label: 'On but showing nothing', cls: 'warn', help: 'Online and awake, but nothing to play. Check a playlist is published and scheduled for now.' },
   old_app: { label: 'App update waiting', cls: 'plain', help: 'A newer TV app is available. Press Update TVs, then OK on the TV.' },
   relinked: { label: 'Re-linked automatically', cls: 'ok', help: 'The box lost its login and was put back on its TV by itself. If one TV keeps appearing here, check the box for a cleaner app or scheduled restart.' },
@@ -13,7 +14,7 @@ const KIND = {
 export async function tvHealthCard(rerender) {
   let rows;
   try { rows = await rpc('list_tv_issues'); } catch { return h('div', { class: 'notice' }, 'TV health needs the latest database update (migration 055).'); }
-  const urgent = rows.filter((r) => r.kind === 'lost_login' || r.kind === 'blank');
+  const urgent = rows.filter((r) => r.kind === 'lost_login' || r.kind === 'blank' || r.kind === 'cant_play');
   const head = h('div', { class: 'card-head' },
     h('div', {}, h('h2', {}, 'TV health'),
       h('div', { class: 'tiny' }, 'Checked every 5 minutes on every TV. A licensed TV that loses its login is re-linked automatically; anything else is listed here and under 🔔.')),
@@ -34,6 +35,7 @@ export async function tvHealthCard(rerender) {
     const extra = r.kind === 'lost_login'
       ? `Code on screen: ${d.code || '?'}` + (d.candidates > 1 ? ' · several TVs share this box’s ID: check the code on the TV first' : '')
       : r.kind === 'relinked' ? `Code it showed: ${d.code || '?'}`
+      : r.kind === 'cant_play' ? `${d.name || 'A file'}: ${d.why === 'frozen' ? 'froze on the first frame' : /^error/.test(d.why || '') ? 'playback error' : 'would not load'}`
       : r.kind === 'old_app' ? `Has ${r.app || '?'}, latest ${d.latest || '?'}` : (r.app || '');
     return h('div', { class: 'row', style: { padding: '10px 16px', borderTop: '1px solid var(--line)', alignItems: 'center', gap: '12px', flexWrap: 'wrap' } },
       h('div', { style: { flex: '1 1 260px', minWidth: 0 } },

@@ -4,6 +4,7 @@ import { sb, state, h, q, toast, modal, field, select, publishOrRequest, isOnlin
 import { loadSites } from './sites-ui.js';
 import { ruleForm } from './rule-form.js';
 import { licenseState } from '../license.js';
+import { checkBeforePublish } from '../tvfriendly.js';
 
 /** Publish a list of screens; returns { ok, pending, failed[] }. */
 export async function publishScreens(screens) {
@@ -49,7 +50,7 @@ function replaceOrAdd(playlist, conflicts, plName) {
 
 export async function showOnTvsDialog(playlist, { onDone } = {}) {
   const [screens, sites, rules, playlists] = await Promise.all([
-    q(sb.from('screens').select('id,name,site_id,location,default_playlist_id,also_playlist_ids,last_seen,license_type,license_expires_at').eq('client_id', state.clientId).order('name')),
+    q(sb.from('screens').select('id,name,site_id,location,default_playlist_id,also_playlist_ids,last_seen,license_type,license_expires_at,device_info').eq('client_id', state.clientId).order('name')),
     loadSites(state.clientId).catch(() => []),
     q(sb.from('schedule_items').select('screen_id,playlist_id').eq('client_id', state.clientId)),
     q(sb.from('playlists').select('id,name').eq('client_id', state.clientId)),
@@ -104,6 +105,12 @@ export async function showOnTvsDialog(playlist, { onDone } = {}) {
       const ids = [...chosen].filter((id) => !had.has(id));          // newly added TVs only
       if (!chosen.size && !removed.length) throw new Error('Tick at least one TV');
       if (removed.length && !(await confirmBox('Take it off these TVs?', `“${playlist.name}” will stop showing on ${removed.map((s) => s.name).join(', ')}.`, 'Take it off', true))) return false;
+      // videos too heavy for some of the chosen TVs (H.265, 4K, very high bitrate): warn, offer to fix first
+      {
+        let slides = playlist.slides;
+        if (!slides) { const { data } = await sb.from('playlists').select('slides').eq('id', playlist.id).single(); slides = data?.slides || []; }
+        if (!(await checkBeforePublish(slides, screens.filter((s) => chosen.has(s.id))))) return false;
+      }
       // 1) take it off unticked TVs
       for (const s of removed) {
         const also = (s.also_playlist_ids || []).filter((x) => x !== playlist.id);
