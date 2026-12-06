@@ -108,12 +108,15 @@ export async function makeTvFriendly(m, { ask = true, publish = true, onProgress
     if (step === 'Converting' && pct !== shown) { shown = pct; toast(`Converting ${m.name}: ${pct}%`); }
     if (step !== 'Converting' && shown === -1) { shown = -2; toast('Preparing the converter (first time only)…'); }
   });
-  const dims = await new Promise((res) => {
-    const v = document.createElement('video'); const u = URL.createObjectURL(file);
-    const done = (d) => { URL.revokeObjectURL(u); res(d); };
-    v.onloadedmetadata = () => done({ width: v.videoWidth, height: v.videoHeight, duration_s: Math.round(v.duration) || m.duration_s });
-    v.onerror = () => done({}); setTimeout(() => done({}), 10000); v.src = u;
-  });
+  // New size: the converter shrinks the long side to at most 1920 (same sum as transcode.js's scale filter;
+  // reading it back from the file isn't reliable in every browser).
+  const dims = {};
+  if (m.width && m.height) {
+    const k = Math.min(1, 1920 / Math.max(m.width, m.height));
+    const even = (x) => Math.max(2, Math.round(x / 2) * 2);
+    dims.width = m.width >= m.height ? Math.round(m.width * k) : even(m.width * k);
+    dims.height = m.width >= m.height ? even(m.height * k) : Math.round(m.height * k);
+  }
   const path = `${m.client_id || state.clientId}/${crypto.randomUUID()}.mp4`;
   await uploadFile(file, path, () => {});
   const old = m.path;
