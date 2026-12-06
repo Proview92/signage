@@ -80,21 +80,21 @@ function plan(m, p) {
 }
 
 async function convertOne(m) {
-  const src = await signedUrl(m.path);
-  const p = await probe(src);
-  const { k4, maxEdge, reasons } = plan(m, p);
-  if (!reasons.length) {
-    await rpc('finish_convert_ok', { p_media: m.id, p_codec: CODEC[p.codec] || p.codec, p_width: p.width || null, p_height: p.height || null, p_duration: p.duration ? Math.round(p.duration * 10) / 10 : null });
-    console.log(`${m.id}: fine as it is`);
-    return;
-  }
-  console.log(`${m.id}: converting (${reasons.join(', ')})`);
+  // Download first: the static ffmpeg build can't open web addresses itself (no DNS lookups).
   const dir = await mkdtemp(join(tmpdir(), 'conv-'));
   try {
     const inFile = join(dir, 'in'), outFile = join(dir, 'out.mp4');
-    const res = await fetch(src);
+    const res = await fetch(await signedUrl(m.path));
     if (!res.ok) throw new Error(`download ${res.status}`);
     await pipeline(Readable.fromWeb(res.body), createWriteStream(inFile));
+    const p = await probe(inFile);
+    const { k4, maxEdge, reasons } = plan(m, p);
+    if (!reasons.length) {
+      await rpc('finish_convert_ok', { p_media: m.id, p_codec: CODEC[p.codec] || p.codec, p_width: p.width || null, p_height: p.height || null, p_duration: p.duration ? Math.round(p.duration * 10) / 10 : null });
+      console.log(`${m.id}: fine as it is`);
+      return;
+    }
+    console.log(`${m.id}: converting (${reasons.join(', ')})`);
     const scale = `scale='if(gt(iw,ih),min(iw,${maxEdge}),-2)':'if(gt(iw,ih),-2,min(ih,${maxEdge}))'`;
     await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', inFile,
       '-map', '0:v:0', '-map', '0:a:0?', '-vf', scale + ',format=yuv420p',
