@@ -1,0 +1,53 @@
+# Server video converter (see tools/convert-videos.mjs and migration 057).
+# Started straight away by the database when a video is uploaded (workflow_dispatch with the token saved
+# in Platform settings → Video converter), plus every 5 minutes as a back-up.
+# Needs the repository secret SUPABASE_SERVICE_ROLE_KEY (Settings → Secrets and variables → Actions).
+name: Convert videos for TVs
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '*/5 * * * *'
+
+concurrency:
+  group: convert-videos
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  convert:
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools
+      - name: Anything waiting?
+        id: check
+        env:
+          SUPABASE_URL: https://zbuyafrdhbgqyaepiajm.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node tools/convert-videos.mjs --check >> "$GITHUB_OUTPUT"
+      - name: ffmpeg (cached)
+        if: steps.check.outputs.has_jobs == 'true'
+        id: ffcache
+        uses: actions/cache@v4
+        with:
+          path: ~/ffmpeg
+          key: ffmpeg-static-amd64-v1
+      - name: Download ffmpeg
+        if: steps.check.outputs.has_jobs == 'true' && steps.ffcache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/ffmpeg && cd ~/ffmpeg
+          curl -sSL https://johnvansickle.com/ffmpeg/releases/ffmpeg-release-amd64-static.tar.xz | tar -xJ --strip-components=1
+          ./ffmpeg -version | head -1
+      - name: Convert
+        if: steps.check.outputs.has_jobs == 'true'
+        env:
+          SUPABASE_URL: https://zbuyafrdhbgqyaepiajm.supabase.co
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          export PATH="$HOME/ffmpeg:$PATH"
+          node tools/convert-videos.mjs

@@ -46,3 +46,23 @@ export async function tvHealthCard(rerender) {
   };
   return h('div', { class: 'card' }, head, ...rows.map(item));
 }
+
+// Platform settings → Video converter: the GitHub token that starts the server converter straight away
+// (migration 057), and what it has done.
+export async function converterCard(rerender) {
+  let st;
+  try { st = await rpc('get_converter_status'); } catch { return h('div', { class: 'notice' }, 'The video converter needs the latest database update (migration 057).'); }
+  const input = h('input', { type: 'password', placeholder: st.has_token ? 'Saved · paste a new token to replace it' : 'github_pat_…', autocomplete: 'off' });
+  const save = async (val) => { await rpc('set_converter_token', { p_token: val }); toast(val ? 'Token saved: uploads now start the converter straight away' : 'Token removed'); rerender(); };
+  return h('div', { class: 'card' },
+    h('div', { class: 'card-head' },
+      h('div', {}, h('h2', {}, 'Video converter'),
+        h('div', { class: 'tiny' }, 'Every uploaded video is checked on our server (GitHub) and converted to H.264 if TVs would struggle with it. TVs switch to the new file by themselves.')),
+      h('span', { class: 'badge ' + (st.has_token ? 'ok' : 'warn') }, st.has_token ? 'Instant' : 'Every 5 min')),
+    h('div', { class: 'pad', style: { display: 'grid', gap: '10px' } },
+      h('div', { class: 'small' }, `${st.waiting} waiting · ${st.converted_7d} converted and ${st.failed_7d} failed in the last 7 days` + (st.last_done ? ` · last check ${timeAgo(st.last_done)}` : '')),
+      h('div', { class: 'tiny muted' }, 'GitHub token (so uploads start the converter at once, about 1–2 minutes): GitHub → Settings → Developer settings → Fine-grained tokens → Generate. Repository: Proview92/signage only. Permission: Actions → Read and write. Without it the converter still runs every 5 minutes.'),
+      h('div', { class: 'row', style: { gap: '8px' } }, input,
+        h('button', { class: 'btn primary', onclick: async () => { if (!input.value.trim()) return toast('Paste the token first', true); await save(input.value.trim()); } }, 'Save'),
+        st.has_token ? h('button', { class: 'btn', onclick: () => save('') }, 'Remove') : null)));
+}

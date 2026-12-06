@@ -35,6 +35,22 @@ export function riskOn(m, s) {
   return !tv4k(s);
 }
 
+/** Short status for the media library tile. */
+export function convertBadge(m) {
+  if (m?.kind !== 'video') return null;
+  if (m.convert_state === 'queued' || m.convert_state === 'converting') return '⏳ optimising for TVs';
+  if (m.convert_state === 'failed') return '⚠ couldn’t optimise';
+  if (heavyReasons(m).length && !m.convert_state) return '⚠ heavy for some TVs';
+  return null;
+}
+
+/** Ask the server converter (migration 057) to check / convert this video again. */
+export async function queueConvert(m, { quiet = false } = {}) {
+  await q(sb.rpc('request_convert', { p_media: m.id }));
+  m.convert_state = 'queued';
+  if (!quiet) toast(`${m.name}: sent to our server to optimise for TVs. It usually takes 5–10 minutes, and TVs switch to the new version by themselves.`);
+}
+
 /**
  * Before publishing: warn about videos that may not play on the chosen TVs.
  * slides: the playlist's slides; screens: target TVs (with device_info).
@@ -46,6 +62,7 @@ export async function checkBeforePublish(slides, screens) {
   const { data: media } = await sb.from('media').select('*').in('id', ids);
   const rows = [];
   for (const m of media || []) {
+    if (m.convert_state === 'converted' || m.convert_state === 'queued' || m.convert_state === 'converting') continue;
     const tvs = screens.filter((s) => riskOn(m, s));
     if (tvs.length) rows.push({ m, tvs });
   }
@@ -60,7 +77,7 @@ export async function checkBeforePublish(slides, screens) {
         h('div', { class: 'list card', style: { maxHeight: '36vh', overflow: 'auto' } }, rows.map(({ m, tvs }) => h('div', { class: 'list-row' },
           h('div', { class: 'grow' }, h('div', { style: { fontWeight: 600 } }, m.name),
             h('div', { class: 'tiny' }, heavyReasons(m).join(' · ') + ' → ' + tvs.map((s) => s.name + (weakTv(s) ? ' (older box)' : '')).join(', ')))))),
-        h('p', { class: 'tiny muted', style: { margin: 0 } }, '“Fix and publish” converts them to 1080p H.264 here in your browser first (about a minute per short video; keep this page open). The playlist is then updated for every TV that shows it.'),
+        h('p', { class: 'tiny muted', style: { margin: 0 } }, '“Fix and publish” publishes now and sends these videos to our server to convert for TVs. Within about 10 minutes the TVs switch to the fixed versions by themselves.'),
       ],
       onClose: () => end(false),
       actions: [
@@ -68,9 +85,10 @@ export async function checkBeforePublish(slides, screens) {
         { label: 'Publish anyway', onClick: () => end(true) },
         { label: 'Fix and publish', class: 'primary', onClick: async () => {
           for (const { m } of rows) {
-            try { await makeTvFriendly(m, { ask: false, publish: false }); }
-            catch (e) { toast(`${m.name}: could not convert (${e.message || e}). Publishing it as it is.`, true); }
+            try { if (m.convert_state !== 'queued' && m.convert_state !== 'converting') await queueConvert(m, { quiet: true }); }
+            catch (e) { toast(`${m.name}: could not send it for converting (${e.message || e}).`, true); }
           }
+          toast(`${rows.length} video${rows.length === 1 ? '' : 's'} sent to our server to convert: TVs switch to them within about 10 minutes.`);
           end(true);
         } },
       ],

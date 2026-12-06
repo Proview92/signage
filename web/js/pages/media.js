@@ -2,8 +2,8 @@ import { sb, state, h, icon, q, fetchAll, toast, modal, field, confirmBox, promp
 import { loadSites, contentSitesPicker, contentSitesLabel } from './sites-ui.js';
 
 import { shrinkImage } from '../imgfit.js';
-import { videoCodec, toH264 } from '../transcode.js';
-import { makeTvFriendly, heavyReasons } from '../tvfriendly.js';
+import { videoCodec } from '../transcode.js';
+import { heavyReasons, convertBadge, queueConvert } from '../tvfriendly.js';
 
 const cfg = window.SIGNAGE_CONFIG || {};
 
@@ -151,22 +151,9 @@ export async function uploadFiles(files, progressEl, folder = null) {
           row.lastChild.textContent = fmtBytes(file.size);
         }
       }
-      // H.265 / HEVC videos (iPhone "High Efficiency") don't play on many TV boxes: convert to H.264.
-      let codec = kind === 'video' ? await videoCodec(file) : null;
-      if (kind === 'video' && file.size < 400 * 1024 ** 2 && codec === 'hevc') {
-        const status = row.lastChild;
-        try {
-          file = await toH264(file, { maxEdge: k4 ? 3840 : 1920, name: file.name }, (x, step) => {
-            status.textContent = step === 'Converting' ? `Converting for TVs ${Math.round(x * 100)}%` : 'Preparing converter…';
-            bar.style.width = Math.round(x * 100) + '%';
-          });
-          codec = 'h264';
-          toast(`${file.name}: converted from H.265 to H.264 so it plays on every TV`);
-        } catch (e) {
-          toast(`${file.name} is H.265 (HEVC) and could not be converted: it may not play on some TVs. Export it as H.264 (“Most Compatible” on iPhone) and upload again.`, true);
-        }
-        bar.style.width = '0%';
-      }
+      // Videos are checked (and converted for TVs if needed) by the server converter after upload
+      // (migration 057, GitHub Actions): just note the format here.
+      const codec = kind === 'video' ? await videoCodec(file) : null;
       const meta = await readMeta(file);
       const px = (meta.width || 0) * (meta.height || 0);
       if (kind === 'video' && !k4 && px > 1920 * 1080 * 1.2)
@@ -258,7 +245,7 @@ export async function mediaPage({ main }) {
     const urls = await mediaUrls(shown.map((m) => m.path));
     grid.replaceChildren(...shown.map((m) => h('div', { class: 'card media-item', onclick: () => details(m, urls[m.path]) },
       mediaThumb(m, urls[m.path]),
-      h('div', { class: 'info' }, h('div', {}, m.name), h('div', { class: 'tiny' }, [m.folder && !folder ? `📁 ${m.folder}` : null, m.site_ids != null && sites.length ? `📍 ${contentSitesLabel(m.site_ids, sites)}` : null, m.width && `${m.width}×${m.height}`, fmtBytes(m.size_bytes), heavyReasons(m).length ? '⚠ heavy for some TVs' : null].filter(Boolean).join(' · '))))));
+      h('div', { class: 'info' }, h('div', {}, m.name), h('div', { class: 'tiny' }, [m.folder && !folder ? `📁 ${m.folder}` : null, m.site_ids != null && sites.length ? `📍 ${contentSitesLabel(m.site_ids, sites)}` : null, m.width && `${m.width}×${m.height}`, fmtBytes(m.size_bytes), convertBadge(m)].filter(Boolean).join(' · '))))));
   }
   const paintAll = () => { paintFolders(); paintUsage(); paintGrid(); headCount.textContent = `${items.length} file${items.length === 1 ? '' : 's'}`; };
 
@@ -275,13 +262,13 @@ export async function mediaPage({ main }) {
       h('div', { class: 'small muted' }, [m.kind === 'video' ? 'Video' : 'Image', m.width && `${m.width}×${m.height}`, m.duration_s && fmtDuration(m.duration_s), fmtBytes(m.size_bytes), 'Uploaded ' + timeAgo(m.created_at)].filter(Boolean).join(' · ')),
       sitesPick?.el,
       used.length ? h('div', { class: 'notice info' }, `Used in: ${used.map((p) => p.name).join(', ')}`) : null,
-      heavyReasons(m).length ? h('div', { class: 'notice warn' }, `This video is ${heavyReasons(m).join(', ')}, so older or cheaper TV boxes may stutter or show nothing. Press “Make TV-friendly” to convert it to 1080p H.264.`) : null,
+      m.convert_state === 'queued' || m.convert_state === 'converting' ? h('div', { class: 'notice info' }, 'Being checked and optimised for TVs on our server. It usually takes 5–10 minutes; TVs switch to the optimised version by themselves.')
+        : m.convert_state === 'failed' ? h('div', { class: 'notice warn' }, `Couldn’t optimise this video for TVs${m.convert_error ? ` (${m.convert_error.slice(0, 120)})` : ''}. Press “Make TV-friendly” to try again, or export it as H.264 1080p and upload it again.`)
+        : heavyReasons(m).length && !m.convert_state ? h('div', { class: 'notice warn' }, `This video is ${heavyReasons(m).join(', ')}, so older or cheaper TV boxes may stutter or show nothing. Press “Make TV-friendly” and our server converts it for TVs.`) : null,
       editable ? null : h('div', { class: 'notice warn' }, 'This file is shared with other locations, so you can use it in your playlists but not change or delete it.')],
     actions: !editable ? [{ label: 'Close', class: 'primary' }] : [
-      ...(m.kind === 'video' ? [{ label: 'Make TV-friendly', onClick: async () => {
-        const done = await makeTvFriendly(m);
-        if (done) { for (const pl of playlists) pl.slides = (pl.slides || []).map((x) => (x.media_id === m.id ? { ...x, path: m.path } : x)); paintAll(); }
-        return !done ? false : undefined;
+      ...(m.kind === 'video' && m.convert_state !== 'queued' && m.convert_state !== 'converting' ? [{ label: 'Make TV-friendly', onClick: async () => {
+        await queueConvert(m); paintAll();
       } }] : []),
       { label: 'Delete', class: 'danger', onClick: async () => {
         if (!(await confirmBox('Delete this file?', used.length ? `It's used in ${used.length} playlist(s). Those slides will be skipped on TVs.` : 'This can’t be undone.'))) return false;
