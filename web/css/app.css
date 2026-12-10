@@ -174,7 +174,16 @@ input[type=checkbox] { accent-color: var(--accent); width: 16px; height: 16px; }
 .screen-meta { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 6px; }
 
 /* media */
-.media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; }
+.media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px;
+  /* rows keep their full height: in a short pop-up (phones) they were squashed into thin strips */
+  grid-auto-rows: max-content; align-content: start; }
+@media (max-width: 600px) { .media-grid { grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; } }
+.modal .media-grid { flex-shrink: 0; min-height: 0; }
+/* phones: one scroll for the whole pop-up (no box scrolling inside it), buttons stay at the bottom */
+@media (max-width: 600px) {
+  .modal .media-grid { max-height: none !important; overflow: visible !important; }
+  .modal-foot { position: sticky; bottom: 0; background: #fff; padding-top: 12px; box-shadow: 0 -8px 16px rgba(255,255,255,.9); z-index: 2; }
+}
 .media-item { overflow: hidden; cursor: pointer; position: relative; }
 .media-item .info { padding: 8px 10px; font-size: 13px; }
 .media-item .info div:first-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
