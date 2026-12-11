@@ -5,6 +5,10 @@
 //                          off: true = switch the TV off (needs a one-off permission on the TV); false = black screen only
 // screens.sleep_override = { state: 'sleep' | 'wake', until: ISO time }  ("Sleep now" / "Wake now" from the dashboard)
 
+// Sleep hours are UK time, whatever time zone a TV box is set to (a box set to the wrong zone, e.g.
+// China time, used to go dark in opening hours).
+export const SLEEP_TZ = 'Europe/London';
+
 export const DEFAULT_SLEEP = { on: false, days: [0, 1, 2, 3, 4, 5, 6], from: '22:00', to: '07:00', off: true };
 export const DAY_SHORT = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 

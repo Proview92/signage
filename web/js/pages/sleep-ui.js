@@ -1,8 +1,8 @@
 // Sleep hours on the dashboard: the card on a TV's page, the edit dialog, and the "Sleeping" badge.
 import { sb, state, h, icon, q, toast, modal, field, canManage } from '../core.js';
-import { sleepState, describeSleep, hhmm, DEFAULT_SLEEP, DAY_SHORT } from '../sleep.js';
+import { sleepState, describeSleep, hhmm, DEFAULT_SLEEP, DAY_SHORT, SLEEP_TZ } from '../sleep.js';
 
-const tzOf = (screen) => screen.device_info?.tz || undefined;
+const tzOf = () => SLEEP_TZ;   // sleep hours are always UK time (sleep.js)
 const stateOf = (screen) => sleepState(screen.sleep, screen.sleep_override, new Date(), tzOf(screen));
 
 /** Badge for the Screens list / TV page while a TV is in its sleep hours. */

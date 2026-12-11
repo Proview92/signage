@@ -9,7 +9,7 @@ import { LayoutPlayer, WallPlayer, validWall, onAirPlaylist, pausedSet } from '.
 import { licenseState, licenseSummary, tvCanPlay, tvLocationLicence, locationBlocks } from './license.js';
 import { createRemoteMenu } from './remote.js';
 import { shrinkImage } from './imgfit.js';
-import { sleepState, hhmm, DEFAULT_SLEEP } from './sleep.js';
+import { sleepState, hhmm, DEFAULT_SLEEP, SLEEP_TZ } from './sleep.js';
 
 const qs = new URLSearchParams(location.search);
 const APP = qs.get('app') ? (/^pi-/.test(qs.get('app')) ? `Raspberry Pi ${qs.get('app').slice(3)}` : `Android ${qs.get('app')}`) : 'Web player';
@@ -214,7 +214,7 @@ const native = () => window.SignageNative;
 
 function sleepNow() {
   if (!screen?.claimed || isExpired()) return { asleep: false };
-  const st = sleepState(screen.sleep, screen.sleep_override);
+  const st = sleepState(screen.sleep, screen.sleep_override, new Date(), SLEEP_TZ);
   const woke = +localStorage.getItem(WAKE_KEY) || 0;
   if (st.asleep && woke > Date.now()) return { asleep: false, until: new Date(woke), manual: true };
   return st;
@@ -231,7 +231,7 @@ function checkSleep() {
     sleeping = true;
     console.log('[signage] sleep hours: going to sleep until', st.until?.toString());
     player?.clear(); player = null; currentKey = 'sleep'; nowPlaying = 'sleeping';
-    $('sleep-msg').textContent = st.until ? `${screen?.name || 'This screen'} wakes up at ${hhmm(st.until)}.` : '';
+    $('sleep-msg').textContent = st.until ? `${screen?.name || 'This screen'} wakes up at ${hhmm(st.until, SLEEP_TZ)}.` : '';
     show('sleep');
     goNativeSleep(st);
     heartbeat?.();
@@ -242,7 +242,7 @@ function checkSleep() {
     location.reload();   // fresh start: content plays straight away
   } else if (st.asleep) {
     if (!views.sleep.classList.contains('on')) show('sleep');   // e.g. after a publish downloaded overnight
-    $('sleep-msg').textContent = st.until ? `${screen?.name || 'This screen'} wakes up at ${hhmm(st.until)}.` : '';
+    $('sleep-msg').textContent = st.until ? `${screen?.name || 'This screen'} wakes up at ${hhmm(st.until, SLEEP_TZ)}.` : '';
   }
   return sleeping;
 }
