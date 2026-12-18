@@ -68,15 +68,18 @@ const CODEC = { h264: 'h264', hevc: 'hevc', vp9: 'vp9', av1: 'av1' };
 // What the TVs need. A video uploaded as 4K (".4k." in its path) stays 4K; everything else is 1080p.
 function plan(m, p) {
   const k4 = /\.4k\./.test(m.path);
-  const maxEdge = k4 ? 3840 : 1920;
-  const maxRate = k4 ? 25e6 : 15e6;
+  // A very wide (or tall) video is made for a video wall: it is never played whole, the TVs each play
+  // their own 1920x1080 piece (migration 059), so keep its full size for cutting.
+  const wall = p.width && p.height && Math.max(p.width / p.height, p.height / p.width) >= 2.5;
+  const maxEdge = wall ? 7680 : k4 ? 3840 : 1920;
+  const maxRate = wall ? 60e6 : k4 ? 25e6 : 15e6;
   const reasons = [];
   if (p.codec !== 'h264') reasons.push(`codec ${p.codec}`);
   if (p.codec === 'h264' && !/^yuv420p$|^yuvj420p$/.test(p.pix)) reasons.push(`pixel format ${p.pix}`);
   if (Math.max(p.width, p.height) > maxEdge * 1.05) reasons.push(`size ${p.width}x${p.height}`);
   if (p.bitrate > maxRate) reasons.push(`bitrate ${Math.round(p.bitrate / 1e6)} Mbps`);
   if (p.fps > 31) reasons.push(`${Math.round(p.fps)} fps`);
-  return { k4, maxEdge, reasons };
+  return { k4, wall, maxEdge, reasons };
 }
 
 async function convertOne(m) {
@@ -88,7 +91,7 @@ async function convertOne(m) {
     if (!res.ok) throw new Error(`download ${res.status}`);
     await pipeline(Readable.fromWeb(res.body), createWriteStream(inFile));
     const p = await probe(inFile);
-    const { k4, maxEdge, reasons } = plan(m, p);
+    const { k4, wall, maxEdge, reasons } = plan(m, p);
     if (!reasons.length) {
       await rpc('finish_convert_ok', { p_media: m.id, p_codec: CODEC[p.codec] || p.codec, p_width: p.width || null, p_height: p.height || null, p_duration: p.duration ? Math.round(p.duration * 10) / 10 : null });
       console.log(`${m.id}: fine as it is`);
@@ -99,8 +102,8 @@ async function convertOne(m) {
     await run('ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', '-i', inFile,
       '-map', '0:v:0', '-map', '0:a:0?', '-vf', scale + ',format=yuv420p',
       '-c:v', 'libx264', '-preset', 'medium', '-crf', '20',
-      '-maxrate', k4 ? '20M' : '8M', '-bufsize', k4 ? '40M' : '16M', '-fpsmax', '30',
-      '-profile:v', 'high', '-level:v', k4 ? '5.1' : '4.2',
+      '-maxrate', wall ? '40M' : k4 ? '20M' : '8M', '-bufsize', wall ? '80M' : k4 ? '40M' : '16M', '-fpsmax', '30',
+      '-profile:v', 'high', '-level:v', wall ? '5.2' : k4 ? '5.1' : '4.2',
       '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', outFile], { maxBuffer: 1 << 24 });
     const out = await probe(outFile);
     const size = (await stat(outFile)).size;
