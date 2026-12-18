@@ -118,17 +118,87 @@ async function convertOne(m) {
   }
 }
 
+// ---- video walls (migration 059): cut a big wall video into one piece per TV --------------------------
+// Must match WallPlayer._build in web/js/renderer.js: each TV is TW x TH, a hidden strip of `gap` pixels
+// sits behind each bezel, and the whole wall is laid out with its short side = 1080.
+const WALL_BEZEL = { none: 0, thin: 14, normal: 34 };
+function tilePlan(job, vw, vh) {
+  const TW = job.portrait ? 1080 : 1920, TH = job.portrait ? 1920 : 1080;
+  const gap = WALL_BEZEL[job.bezel] ?? 0;
+  const IW = job.cols * TW + (job.cols - 1) * gap, IH = job.rows * TH + (job.rows - 1) * gap;
+  const f = 1080 / Math.min(IW, IH);
+  const HW = Math.round(IW * f), HH = Math.round(IH * f);
+  let sx = HW / vw, sy = HH / vh;
+  if (job.fit !== 'stretch') sx = sy = Math.max(sx, sy);        // cover
+  const ox = (HW - vw * sx) / 2, oy = (HH - vh * sy) / 2;
+  const even = (n) => Math.max(2, Math.round(n / 2) * 2);
+  const tiles = [];
+  for (let y = 0; y < job.rows; y++) for (let x = 0; x < job.cols; x++) {
+    const rx = x * (TW + gap) * f, ry = y * (TH + gap) * f, rw = TW * f, rh = TH * f;
+    let cw = Math.min(vw, even(rw / sx)), ch = Math.min(vh, even(rh / sy));
+    let cx = Math.round((rx - ox) / sx), cy = Math.round((ry - oy) / sy);
+    cx = Math.max(0, Math.min(vw - cw, cx)); cy = Math.max(0, Math.min(vh - ch, cy));
+    tiles.push({ x, y, cx, cy, cw, ch });
+  }
+  return { TW, TH, tiles };
+}
+
+async function tileOne(job) {
+  const dir = await mkdtemp(join(tmpdir(), 'wall-'));
+  try {
+    const inFile = join(dir, 'in');
+    const res = await fetch(await signedUrl(job.path));
+    if (!res.ok) throw new Error(`download ${res.status}`);
+    await pipeline(Readable.fromWeb(res.body), createWriteStream(inFile));
+    const p = await probe(inFile);
+    const { TW, TH, tiles } = tilePlan(job, p.width, p.height);
+    console.log(`${job.media_id}: cutting into ${tiles.length} pieces`);
+    const parts = [`[0:v]split=${tiles.length}${tiles.map((_, i) => `[s${i}]`).join('')}`];
+    tiles.forEach((t, i) => parts.push(`[s${i}]crop=${t.cw}:${t.ch}:${t.cx}:${t.cy},scale=${TW}:${TH},setsar=1,format=yuv420p[o${i}]`));
+    const args = ['-hide_banner', '-loglevel', 'error', '-y', '-i', inFile, '-filter_complex', parts.join(';')];
+    tiles.forEach((t, i) => {
+      t.file = join(dir, `t${i}.mp4`);
+      args.push('-map', `[o${i}]`, '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'medium', '-crf', '20',
+        '-maxrate', '8M', '-bufsize', '16M', '-fpsmax', '30', '-profile:v', 'high', '-level:v', '4.2',
+        '-c:a', 'aac', '-b:a', '128k', '-movflags', '+faststart', t.file);
+    });
+    await run('ffmpeg', args, { maxBuffer: 1 << 24 });
+    const paths = {};
+    for (const t of tiles) {
+      const path = `${job.client_id}/${randomUUID()}.wall.mp4`;
+      await api(`/storage/v1/object/${BUCKET}/${enc(path)}`, { method: 'POST', body: new Uint8Array(await readFile(t.file)),
+        headers: { 'Content-Type': 'video/mp4', 'x-upsert': 'false', 'Cache-Control': 'max-age=31536000' } });
+      paths[`${t.x},${t.y}`] = path;
+    }
+    await rpc('finish_wall_tiles', { p_media: job.media_id, p_key: job.key, p_paths: paths });
+    console.log(`${job.media_id}: wall pieces done`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
 async function main() {
   if (process.argv.includes('--check')) {
     const rows = await api('/rest/v1/media?select=id&kind=eq.video&or=(convert_state.eq.queued,and(convert_state.eq.converting,convert_at.lt.' +
       encodeURIComponent(new Date(Date.now() - 30 * 60000).toISOString()) + '))&limit=1');
-    console.log(`has_jobs=${rows.length > 0}`);
+    const walls = await api('/rest/v1/wall_tile_jobs?select=media_id&or=(state.eq.queued,and(state.eq.working,claimed_at.lt.' +
+      encodeURIComponent(new Date(Date.now() - 30 * 60000).toISOString()) + '))&limit=1').catch(() => []);
+    console.log(`has_jobs=${rows.length > 0 || walls.length > 0}`);
     return;
   }
   let done = 0, idleSince = 0;
   while (Date.now() - STARTED < BUDGET_MS) {
     const jobs = await rpc('claim_convert_jobs', { p_limit: 2 });
-    if (!jobs?.length) {
+    const walls = await rpc('claim_wall_tile_jobs', { p_limit: 2 }).catch(() => []);
+    for (const w of walls || []) {
+      try { await tileOne(w); done++; }
+      catch (e) {
+        const msg = String(e.message || e).replace(/https?:\/\/\S+/g, '[url]');
+        console.log(`${w.media_id}: wall pieces failed: ${msg.slice(0, 300)}`);
+        await rpc('fail_wall_tiles', { p_media: w.media_id, p_key: w.key, p_error: msg }).catch(() => {});
+      }
+    }
+    if (!jobs?.length && !walls?.length) {
       // stay ready for a minute: several videos are often uploaded one after another
       if (!idleSince) idleSince = Date.now();
       if (Date.now() - idleSince > 60000) break;

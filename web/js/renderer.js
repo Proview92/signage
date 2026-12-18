@@ -644,7 +644,13 @@ export class SlidePlayer {
     }
     if (my !== this.token) return;
     const el = buildSlide(slide, url, { mutedOverride: this.opts.mutedOverride });
-    el.style.opacity = '0';           // laid out & decoding, but not visible yet
+    el.style.opacity = '0';
+    // A cut-up wall video (migration 059): this file is only this TV's piece, so lay it over our part.
+    const tv = slide.tile && slide.type === 'video' && slide.tile.key === this.tileKey?.(slide.fit) && el.querySelector('.sg-media');
+    if (tv && this.region) {
+      const r = this.region;
+      Object.assign(tv.style, { position: 'absolute', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', objectFit: 'fill' });
+    }           // laid out & decoding, but not visible yet
     this.host.stage.appendChild(el);
     const ok = isMedia && !url ? false : await waitReady(el);   // missing file → skip the slide
     if (my !== this.token) { el.remove(); return; }
@@ -948,6 +954,9 @@ export class WallPlayer {
     // Lay the whole wall out with its short side = 1080, like a single screen.
     const f = 1080 / Math.min(IW, IH);
     this.host = createStage(inner, 'landscape', { w: Math.round(IW * f), h: Math.round(IH * f) });
+    // This TV's part of the wall, in wall-layout pixels: where its own piece of a cut-up wall video goes.
+    this.region = { left: w.x * (TW + gap) * f, top: w.y * (TH + gap) * f, width: TW * f, height: TH * f };
+    this.tileKey = (fit) => `${w.cols}x${w.rows}|${w.bezel || 'none'}|${portrait ? 'p' : 'l'}|${fit || 'cover'}`;
   }
 
   _teardown() {
@@ -1048,6 +1057,12 @@ export class WallPlayer {
     }
     const el = buildSlide(slide, url, { mutedOverride: this.opts.mutedOverride });
     el.style.opacity = '0';
+    // A cut-up wall video (migration 059): this file is only this TV's piece, so lay it over our part.
+    const tv = slide.tile && slide.type === 'video' && slide.tile.key === this.tileKey?.(slide.fit) && el.querySelector('.sg-media');
+    if (tv && this.region) {
+      const r = this.region;
+      Object.assign(tv.style, { position: 'absolute', left: r.left + 'px', top: r.top + 'px', width: r.width + 'px', height: r.height + 'px', objectFit: 'fill' });
+    }
     const v = el.querySelector('video');
     if (v) { v.autoplay = false; v.loop = true; v.pause?.(); }
     this.host.stage.appendChild(el);
