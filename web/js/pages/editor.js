@@ -57,7 +57,7 @@ export async function editorPage({ main, params: [id], go }) {
     saving = false; savingP = null; done();
     if (dirty) schedule();
   };
-  const schedule = () => { dirty = true; status.textContent = 'Unsaved changes…'; clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); };
+  const schedule = () => { syncLinked(); dirty = true; status.textContent = 'Unsaved changes…'; clearTimeout(saveTimer); saveTimer = setTimeout(save, 700); };
   const beforeUnload = (e) => { if (dirty) { save(); e.preventDefault(); e.returnValue = ''; } };
   window.addEventListener('beforeunload', beforeUnload);
 
@@ -384,6 +384,39 @@ export async function editorPage({ main, params: [id], go }) {
   }
 
   // ------------------------------------------------ widgets placed on the slide
+  // A widget ticked "On every slide" carries item.link and is kept on every slide of its area: the copy on the
+  // slide being edited is the master, so moving/resizing/editing it updates all the others, and new
+  // slides in the area get it too.
+  const areaSlides = (z) => pl.slides.filter((x) => (x.zone || 0) === z);
+  function syncLinked() {
+    const cur = pl.slides[sel];
+    if (!cur) return;
+    const z = cur.zone || 0, slides = areaSlides(z);
+    const groups = new Map();
+    for (const x of slides) for (const it of x.items || []) if (it.link && !groups.has(it.link)) groups.set(it.link, it);
+    for (const it of cur.items || []) if (it.link) groups.set(it.link, it);
+    if (!groups.size) return;
+    for (const x of slides) {
+      for (const [link, tpl] of groups) {
+        const items = x.items || (x.items = []);
+        const i = items.findIndex((it) => it.link === link);
+        if (i >= 0 && items[i] === tpl) continue;
+        const copy = { ...structuredClone(tpl), id: i >= 0 ? items[i].id : newItem(tpl.type).id };
+        if (i >= 0) items[i] = copy; else items.push(copy);
+      }
+    }
+  }
+  function unlinkItem(it, removeAll) {
+    const cur = pl.slides[sel];
+    const link = it.link;
+    if (!link || !cur) return;
+    for (const x of areaSlides(cur.zone || 0)) {
+      if (x === cur) continue;
+      x.items = (x.items || []).filter((i) => i.link !== link);
+    }
+    if (!removeAll) delete it.link;
+    paintList?.();
+  }
   function changeItem(id, mut, opts) {
     change((x) => { const it = (x.items || []).find((i) => i.id === id); if (it) mut(it); }, opts);
   }
@@ -397,10 +430,10 @@ export async function editorPage({ main, params: [id], go }) {
       ...items.map((it) => {
         const open = it.id === selItem;
         const head = h('div', { class: 'row between item-head' + (open ? ' on' : ''), onclick: () => { selItem = open ? null : it.id; paintInspector(); paintEditLayer(); } },
-          h('b', { class: 'small' }, ITEM_TYPES[it.type] || it.type, it.type === 'text' && it.text?.title ? ` · ${it.text.title.slice(0, 24)}` : ''),
+          h('b', { class: 'small' }, ITEM_TYPES[it.type] || it.type, it.type === 'text' && it.text?.title ? ` · ${it.text.title.slice(0, 24)}` : '', it.link ? ' · on every slide' : ''),
           h('div', { class: 'row', style: { gap: '4px' } },
             h('button', { class: 'btn sm ghost', type: 'button', onclick: (e) => { e.stopPropagation(); selItem = it.id; paintInspector(); paintEditLayer(); } }, open ? 'Editing' : 'Edit'),
-            h('button', { class: 'btn sm ghost danger', type: 'button', title: 'Remove this widget', onclick: (e) => { e.stopPropagation(); change((x) => { x.items = (x.items || []).filter((i) => i.id !== it.id); }); if (selItem === it.id) selItem = null; paintInspector(); } }, icon('trash'))));
+            h('button', { class: 'btn sm ghost danger', type: 'button', title: 'Remove this widget', onclick: (e) => { e.stopPropagation(); if (it.link) unlinkItem(it, true); change((x) => { x.items = (x.items || []).filter((i) => i.id !== it.id); }); if (selItem === it.id) selItem = null; paintInspector(); } }, icon('trash'))));
         if (!open) return h('div', { class: 'item-card' }, head);
         const ch = (mut, opts) => changeItem(it.id, mut, opts);
         const fields = it.type === 'text'
@@ -411,7 +444,13 @@ export async function editorPage({ main, params: [id], go }) {
         return h('div', { class: 'item-card on' }, head,
           h('div', { class: 'inspector', style: { padding: 0, marginTop: '8px' } }, ...fields,
             field('Text colour', h('input', { type: 'color', value: it.color || '#ffffff', oninput: (e) => ch((x) => (x.color = e.target.value)) })),
-            h('label', { class: 'row small', style: { fontWeight: 600, alignSelf: 'end' } }, h('input', { type: 'checkbox', checked: !!it.panel, onchange: (e) => ch((x) => (x.panel = e.target.checked)) }), 'Dark panel behind it')));
+            h('label', { class: 'row small', style: { fontWeight: 600, alignSelf: 'end' } }, h('input', { type: 'checkbox', checked: !!it.panel, onchange: (e) => ch((x) => (x.panel = e.target.checked)) }), 'Dark panel behind it'),
+            h('label', { class: 'row small full', style: { fontWeight: 600 }, title: 'Keep this widget in the same place on every slide' + (areaCount() > 1 ? ' in this area' : '') + ', including slides you add later. Changes here update them all.' },
+              h('input', { type: 'checkbox', checked: !!it.link, onchange: (e) => {
+                if (e.target.checked) { ch((x) => (x.link = x.id)); toast('This widget now shows on every slide' + (areaCount() > 1 ? ' in this area.' : '.')); }
+                else { unlinkItem(it, false); ch(() => {}); toast('Now only on this slide.'); }
+                paintInspector();
+              } }), 'On every slide' + (areaCount() > 1 ? ' in this area' : ''))));
       }));
   }
 
