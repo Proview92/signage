@@ -156,10 +156,36 @@ export function statusBadges(screen, rules, byId) {
 }
 
 export async function pairDialog({ fixedClient, onDone, siteId = '', code: initialCode = '' }) {
-  const code = h('input', { type: 'text', class: 'code-input', maxLength: 6, placeholder: 'ABC123', autocomplete: 'off', autocapitalize: 'characters', value: initialCode });
-  const scanBtn = h('button', { type: 'button', class: 'btn', title: 'Scan the QR code on the TV', onclick: () => scanDialog((c) => { code.value = c; name.focus(); }) }, icon('qr'), 'Scan QR');
-  const name = h('input', { type: 'text', placeholder: 'e.g. Reception TV' });
-  const loc = h('input', { type: 'text', placeholder: 'e.g. Counter, Window (optional)' });
+  // Several TVs can be added in one go: each row is one TV (code, name, position); "+ Add another TV" adds a row.
+  const rowsBox = h('div', { class: 'stack', style: { gap: '14px' } });
+  const rows = [];
+  const addRow = (codeVal = '', focus = false) => {
+    const code = h('input', { type: 'text', class: 'code-input', maxLength: 6, placeholder: 'ABC123', autocomplete: 'off', autocapitalize: 'characters', value: codeVal });
+    const name = h('input', { type: 'text', placeholder: 'e.g. Reception TV' });
+    const loc = h('input', { type: 'text', placeholder: 'e.g. Counter, Window (optional)' });
+    const scanBtn = h('button', { type: 'button', class: 'btn', title: 'Scan the QR code on the TV', onclick: () => scanDialog((c) => { code.value = c; name.focus(); }) }, icon('qr'), 'Scan QR');
+    const msg = h('div', { class: 'small', style: { display: 'none' } });
+    const r = { code, name, loc, msg };
+    const removeBtn = h('button', { type: 'button', class: 'btn ghost sm', title: 'Remove this TV from the list', onclick: () => { rows.splice(rows.indexOf(r), 1); r.el.remove(); paintHeads(); } }, 'Remove');
+    r.head = h('div', { class: 'row between' }, h('b', { class: 'small' }), removeBtn);
+    r.el = h('div', { class: 'stack', style: { gap: '8px' } }, r.head,
+      field('Pairing code', h('div', { class: 'row', style: { gap: '8px', flexWrap: 'nowrap' } }, code, scanBtn)),
+      field('Screen name', name),
+      field('Position at the location', loc), msg);
+    rows.push(r); rowsBox.append(r.el); paintHeads();
+    if (focus) setTimeout(() => code.focus(), 0);
+  };
+  // Number the TVs only when there is more than one; the first can't be removed.
+  const paintHeads = () => rows.forEach((r, i) => {
+    r.head.style.display = rows.length > 1 ? '' : 'none';
+    r.head.firstChild.textContent = `TV ${i + 1}`;
+    r.head.lastChild.style.visibility = rows.length > 1 ? '' : 'hidden';
+    r.el.style.borderTop = i > 0 ? '1px solid var(--border, #e5e7eb)' : '';
+    r.el.style.paddingTop = i > 0 ? '14px' : '';
+  });
+  addRow(initialCode);
+  const addAnother = h('button', { type: 'button', class: 'btn', style: { alignSelf: 'flex-start' }, onclick: () => addRow('', true) }, icon('plus'), 'Add another TV');
+
   let clientId = fixedClient || '';
   let site = siteId;
   const siteWrap = h('div');
@@ -172,28 +198,56 @@ export async function pairDialog({ fixedClient, onDone, siteId = '', code: initi
     siteWrap.replaceChildren(sites.length > 1 ? field('Location', siteSelect(sites, site, (v) => (site = v))) : null);
   };
   paintSites();
+
+  const pairOne = async (r) => {
+    const s = await rpc('claim_screen', { p_code: r.code.value, p_name: r.name.value || null, p_client: clientId || null });
+    const extra = {};
+    if (r.loc.value.trim()) extra.location = r.loc.value.trim();
+    if (site && clientId) extra.site_id = site;
+    if (Object.keys(extra).length) await q(sb.from('screens').update(extra).eq('id', s.id));
+    return s;
+  };
+  const licenceNote = (s) => s.license_type === 'trial7' ? `${s.name} paired — 3-day trial started`
+    : s.license_type ? `${s.name} paired`
+    : `${s.name} paired. It needs a licence before it plays: press “Buy licence online” under Licence.${s.trial_blocked_reason ? ` (${s.trial_blocked_reason})` : ''}`;
+
+  const allPaired = [];
+  // Closing after some TVs paired (but others failed) still refreshes the list.
+  const finish = () => { if (allPaired.length) onDone?.(allPaired[0], allPaired.slice()); allPaired.length = 0; };
   modal({
     title: 'Add a TV',
+    onClose: finish,
     body: [
-      h('div', { class: 'notice info' }, initialCode ? `Code ${initialCode} from the TV’s QR code. Give the screen a name and press Pair TV.` : 'Open the PROVIEW SIGNAGE app on the TV. It shows a 6-character code: type it below, or scan the QR code next to it.'),
-      field('Pairing code', h('div', { class: 'row', style: { gap: '8px', flexWrap: 'nowrap' } }, code, scanBtn)),
-      field('Screen name', name),
+      h('div', { class: 'notice info' }, initialCode ? `Code ${initialCode} from the TV’s QR code. Give the screen a name and press Pair TV.` : 'Open the PROVIEW SIGNAGE app on the TV. It shows a 6-character code: type it below, or scan the QR code next to it. Adding several TVs? Press “Add another TV”.'),
+      rowsBox,
+      addAnother,
       siteWrap,
-      field('Position at the location', loc),
     ],
     actions: [
       { label: 'Cancel' },
       { label: 'Pair TV', class: 'primary', onClick: async () => {
-        if (code.value.trim().length < 6) throw new Error('Enter the 6-character code shown on the TV');
-        const s = await rpc('claim_screen', { p_code: code.value, p_name: name.value || null, p_client: clientId || null });
-        const extra = {};
-        if (loc.value.trim()) extra.location = loc.value.trim();
-        if (site && clientId) extra.site_id = site;
-        if (Object.keys(extra).length) await q(sb.from('screens').update(extra).eq('id', s.id));
-        if (s.license_type === 'trial7') toast(`${s.name} paired — 3-day trial started`);
-        else if (s.license_type) toast(`${s.name} paired`);
-        else toast(`${s.name} paired. It needs a licence before it plays: press “Buy licence online” under Licence.${s.trial_blocked_reason ? ` (${s.trial_blocked_reason})` : ''}`);
-        onDone?.(s);
+        const todo = rows.filter((r) => r.code.value.trim() || r.name.value.trim() || rows.length === 1);
+        const bad = todo.find((r) => r.code.value.trim().length < 6);
+        if (bad) { bad.code.focus(); throw new Error(todo.length > 1 ? `TV ${rows.indexOf(bad) + 1}: enter the 6-character code shown on the TV` : 'Enter the 6-character code shown on the TV'); }
+        const codes = todo.map((r) => r.code.value.trim().toUpperCase());
+        if (new Set(codes).size !== codes.length) throw new Error('The same code is typed twice');
+        const paired = [], failed = [];
+        for (const r of todo) {
+          try { paired.push(await pairOne(r)); r.msg.style.display = 'none'; rows.splice(rows.indexOf(r), 1); r.el.remove(); }
+          catch (e) { failed.push(r); Object.assign(r.msg.style, { display: '', color: 'var(--bad, #c0392b)' }); r.msg.textContent = e.message || String(e); }
+        }
+        if (paired.length) {
+          toast(paired.length === 1 ? licenceNote(paired[0]) : `${paired.length} TVs paired: ${paired.map((s) => s.name).join(', ')}`
+            + (paired.some((s) => !s.license_type) ? '. Some need a licence before they play.' : ''));
+          allPaired.push(...paired);
+        }
+        if (failed.length) {
+          if (!rows.length) addRow();
+          paintHeads();
+          if (todo.length === 1) throw new Error(failed[0].msg.textContent);
+          toast(`${failed.length} TV${failed.length === 1 ? '' : 's'} not paired — see the message under ${failed.length === 1 ? 'it' : 'each'}`, true);
+          return false;
+        }
       } },
     ],
   });
@@ -351,7 +405,7 @@ export async function screensPage({ main, go }) {
         h('p', {}, 'To add more TVs, buy a licence for your first TV: open it and press “Buy licence online” under Licence.'),
         h('p', { class: 'muted' }, 'Want a price for several screens? Call us on 020 8935 5495.')],
         actions: [{ label: 'Close' }, { label: 'Open my TV', class: 'primary', onClick: () => go('screen/' + screens[0].id) }] });
-      return pairDialog({ fixedClient: state.clientId, siteId, code: pairCode, onDone: (s) => go('screen/' + s.id) });
+      return pairDialog({ fixedClient: state.clientId, siteId, code: pairCode, onDone: (s, all) => (all && all.length > 1 ? refresh() : go('screen/' + s.id)) });
     };
     const bt = trial ? businessTrial(currentClient()) : null;
     // Never licensed (every business set up since 042): the buy screen, never "Trial ended".
