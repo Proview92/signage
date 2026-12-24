@@ -195,7 +195,7 @@ export async function pairDialog({ fixedClient, onDone, siteId = '', code: initi
     // One location per business, named after it: the TV goes there automatically (no picker).
     const sites = await loadSites(clientId).catch(() => []);
     site = sites[0]?.id || '';
-    siteWrap.replaceChildren(sites.length > 1 ? field('Location', siteSelect(sites, site, (v) => (site = v))) : null);
+    siteWrap.replaceChildren(...(sites.length > 1 ? [field('Location', siteSelect(sites, site, (v) => (site = v)))] : []));
   };
   paintSites();
 
